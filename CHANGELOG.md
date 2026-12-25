@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.0-fubits.1
+
+- Every project is served by native TypeScript. A project's own is used when it is new enough (`MINIMUM_VERSION` in `scripts/resolve.mts`); all others, including projects on TypeScript 6 and older, get the newest one installed with mise. typescript-language-server is not used.
+- A project's content mappers run only when Claude Code has saved your trust answer for its folder, also in `claude -p`. See [Content mappers](docs/configuration.md#content-mappers).
+
 ## 2.3.0
 
 - On Linux with TypeScript 7.1 or newer, files changed outside Claude Code are now picked up even when Claude never opened them (#10). TypeScript's server and tsrs do not watch files there, so a module changed by a shell command, git or codegen kept its old content for every file importing it, and diagnostics reported errors `tsc` did not. The proxy now has the server check its files before a request. The new `file_watching` option turns it off; see [File watching on Linux](docs/how-it-works.md#file-watching-on-linux).

@@ -10,6 +10,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 /** Shorter than the test timeout, so a request that is never answered fails with the launcher's stderr instead of a bare timeout. */
 const REQUEST_TIMEOUT_MS = 30000;
 const launcher = path.join(here, '..', '..', 'scripts', 'launch.mjs');
+/** A directory without a .claude.json, so a session trusts nothing unless its test says so. */
+const noAnswers = here;
 
 interface ClaudeCodeClient {
 	clientInfo: { name: string; version: string };
@@ -95,7 +97,7 @@ after(() => {
 export function startSession(projectDir: string, { env = {}, capabilities = claudeCodeClient.capabilities }: SessionOptions = {}): Session {
 	const child = spawn(process.execPath, [launcher], {
 		cwd: projectDir,
-		env: { ...cleanEnv(), CLAUDE_PROJECT_DIR: projectDir, TYPESCRIPT_NATIVE_LSP_GLOBAL_ROOTS: '', ...env },
+		env: { ...cleanEnv(), CLAUDE_PROJECT_DIR: projectDir, TYPESCRIPT_NATIVE_LSP_GLOBAL_ROOTS: '', CLAUDE_CONFIG_DIR: noAnswers, ...env },
 		stdio: ['pipe', 'pipe', 'pipe'],
 	});
 	launched.add(child);

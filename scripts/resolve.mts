@@ -1,10 +1,10 @@
 /**
- * Resolves which language server to run for a project.
+ * Resolves which TypeScript runs as the language server for a project.
  *
- * TypeScript 7 (the native Go compiler) serves LSP itself via `tsc --lsp --stdio`
- * and ships no tsserver.js, so typescript-language-server cannot drive it.
- * TypeScript 6 and older have no `--lsp` mode and need typescript-language-server.
- * The right choice therefore depends on the TypeScript the project uses.
+ * TypeScript 7 (the native Go compiler) serves LSP itself via `tsc --lsp --stdio`.
+ * A project's own TypeScript is used when it is MINIMUM_VERSION or newer. Every
+ * other project, whether it has an older TypeScript or none, is served by the
+ * newest one installed with mise.
  *
  * Resolution order:
  *   1. TYPESCRIPT_NATIVE_LSP_TSDK: an explicit path, relative to the project
@@ -17,20 +17,18 @@
  *      the name in its own package.json, not by its directory, so an alias such as
  *      `"@typescript/native": "npm:typescript@7"` is found wherever the package
  *      manager hoisted it. The highest version wins, so an aliased TypeScript 7 next
- *      to a TypeScript 6 API shim is picked up.
+ *      to a TypeScript 6 API shim is picked up. Versions below MINIMUM_VERSION do
+ *      not count, here and in every later step.
  *   3. Workspace packages under `packages/*` and `apps/*` of that root, same rule.
- *   4. A `typescript` package of version 7 or newer under the global npm root.
- *   5. On POSIX, `tsc` or `tsgo` on PATH when they report version 7 or newer.
- *   6. For TypeScript 6 and older: typescript-language-server, project-local, then
- *      under the global npm root, then on PATH. It locates TypeScript itself (the
- *      first `node_modules/typescript/lib` above the workspace), so the resolver
- *      only checks that this will succeed and fails early with a clear message
- *      when it will not.
+ *   4. mise's newest `npm:typescript`, whatever version mise puts on PATH.
+ *   5. A `typescript` package under the global npm root.
+ *   6. On POSIX, `tsc` or `tsgo` on PATH.
  *
  * Every result is an absolute command so it can be exec'd without a PATH lookup,
  * and nothing is ever run through a shell.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
@@ -39,7 +37,7 @@ const LSP_ARGS = ['--lsp', '--stdio'];
 const ROOT_MARKERS = ['package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb', '.git'];
 const WORKSPACE_DIRS = ['packages', 'apps'];
 const SKIPPED_ENTRIES = new Set(['.bin', '.cache', '.package-lock.json', '.pnpm', '.modules.yaml', '.yarn-integrity']);
-const LANGUAGE_SERVER_ENTRY = path.join('typescript-language-server', 'lib', 'cli.mjs');
+const MINIMUM_VERSION = '7.1';
 
 export class ResolveError extends Error {}
 
@@ -106,15 +104,14 @@ export function resolveServer({ projectDir, env = process.env, platform = proces
 			throw new ResolveError(`TYPESCRIPT_NATIVE_LSP_TSDK is set to "${override}" but that is neither a typescript nor a tsrs package directory`);
 		}
 		if (majorOf(pkg.version) < 7) {
-			throw new ResolveError(`TYPESCRIPT_NATIVE_LSP_TSDK points at TypeScript ${pkg.version}; the override applies to TypeScript 7 or newer, typescript-language-server locates TypeScript 6 and older itself`);
+			throw new ResolveError(`TYPESCRIPT_NATIVE_LSP_TSDK points at TypeScript ${pkg.version}; the override applies to TypeScript 7 or newer`);
 		}
 		return { ...nativeCommand(dir, context), reason: `TypeScript ${pkg.version} via TYPESCRIPT_NATIVE_LSP_TSDK at ${dir}`, typescript: { dir, version: pkg.version } };
 	}
 
-	const rootDir = findRootDir(start);
-	const local = findProjectTypescript(start, rootDir);
+	const local = findProjectTypescript(start, findRootDir(start));
 	if (null !== local) {
-		return majorOf(local.pkg.version) >= 7 ? nativePlan(local, context) : languageServerPlan(local, start, rootDir, context);
+		return nativePlan(local, context);
 	}
 
 	const global = findGlobalTypescript(context);
@@ -127,7 +124,7 @@ export function resolveServer({ projectDir, env = process.env, platform = proces
 		return onPath;
 	}
 
-	throw new ResolveError(`no TypeScript found in ${start} or its parents, none under a global npm root, and no tsc/tsgo 7+ on PATH`);
+	throw new ResolveError(`no TypeScript ${MINIMUM_VERSION} or newer found in ${start} or its parents, in mise, under a global npm root, or on PATH`);
 }
 
 function nativePlan(found: FoundTypescript, context: Context): Plan {
@@ -161,7 +158,7 @@ function findProjectTypescript(start: string, rootDir: string): FoundTypescript 
 }
 
 /**
- * The highest-versioned typescript package installed directly under a directory's
+ * The highest-versioned supported typescript package installed directly under a directory's
  * node_modules, found by the name in each package's own package.json so that
  * aliased installs count whatever directory they live in. Every typescript
  * package ships lib/tsc.js, so only directories that have one are read, which
@@ -176,7 +173,7 @@ function bestTypescriptIn(dir: string): FoundTypescript | null {
 			continue;
 		}
 		const pkg = readPackage(pkgDir);
-		if (null === pkg || 'typescript' !== pkg.name) {
+		if (null === pkg || 'typescript' !== pkg.name || false === isSupported(pkg.version)) {
 			continue;
 		}
 		if (null === best || compareVersions(pkg.version, best.pkg.version) > 0) {
@@ -368,7 +365,7 @@ function findGlobalTypescript({ globalRoots }: Context): FoundTypescript | null 
 	for (const root of globalRoots) {
 		const dir = path.join(root, 'typescript');
 		const pkg = readPackage(dir);
-		if (null !== pkg && 'typescript' === pkg.name && majorOf(pkg.version) >= 7) {
+		if (null !== pkg && 'typescript' === pkg.name && isSupported(pkg.version)) {
 			return { dir, pkg, via: 'a global install' };
 		}
 	}
@@ -386,68 +383,15 @@ function findNativeOnPath(context: Context): Plan | null {
 			continue;
 		}
 		const version = versionFromCli(command);
-		if (null !== version && majorOf(version) >= 7) {
+		if (null !== version && isSupported(version)) {
 			return { command, args: LSP_ARGS, native: true, reason: `${name} ${version} on PATH at ${command}` };
 		}
 	}
 	return null;
 }
 
-/* ---------- typescript-language-server (TypeScript <= 6) ---------- */
-
-function languageServerPlan(found: FoundTypescript, start: string, rootDir: string, context: Context): Plan {
-	const usable = languageServerTypescript(start);
-	if (null === usable) {
-		throw new ResolveError(
-			`TypeScript ${found.pkg.version} at ${found.dir} needs typescript-language-server, which locates TypeScript itself as the first node_modules/typescript above ${start} that ships lib/tsserver.js, and there is none; install typescript@6 as the project's "typescript" dependency`,
-		);
-	}
-	const server = findLanguageServer(start, rootDir, context);
-	if (null === server) {
-		throw new ResolveError(
-			`TypeScript ${found.pkg.version} at ${found.dir} needs typescript-language-server, which is not installed in the project, under a global npm root, or on PATH`,
-		);
-	}
-	return {
-		...server,
-		reason: `TypeScript ${found.pkg.version} via ${found.via} at ${found.dir}; ${server.reason}, which will use ${usable}`,
-		typescript: { dir: found.dir, version: found.pkg.version },
-	};
-}
-
-/** The TypeScript typescript-language-server will pick: the first node_modules/typescript/lib above the workspace, if it has tsserver.js. */
-function languageServerTypescript(start: string): string | null {
-	const lib = findUp(start, dir => existingPath(path.join(dir, 'node_modules', 'typescript', 'lib')));
-	if (null === lib) {
-		return null;
-	}
-	return fs.existsSync(path.join(lib, 'tsserver.js')) ? path.dirname(lib) : null;
-}
-
-function findLanguageServer(start: string, rootDir: string, context: Context): Plan | null {
-	for (const dir of ancestors(start, rootDir)) {
-		const entry = existingPath(path.join(dir, 'node_modules', LANGUAGE_SERVER_ENTRY));
-		if (null !== entry) {
-			return { command: context.execPath, args: [entry, '--stdio'], native: false, reason: `project-local typescript-language-server at ${entry}` };
-		}
-	}
-	for (const root of context.globalRoots) {
-		const entry = existingPath(path.join(root, LANGUAGE_SERVER_ENTRY));
-		if (null !== entry) {
-			return { command: context.execPath, args: [entry, '--stdio'], native: false, reason: `global typescript-language-server at ${entry}` };
-		}
-	}
-	if ('win32' !== context.platform) {
-		const command = whichOnPath('typescript-language-server', context);
-		if (null !== command) {
-			return { command, args: ['--stdio'], native: false, reason: `typescript-language-server on PATH at ${command}` };
-		}
-	}
-	return null;
-}
-
 export function globalNodeModules({ env, platform, execPath }: Pick<Context, 'env' | 'platform' | 'execPath'>): string[] {
-	const roots = [];
+	const roots = [miseTypescript(env)];
 	if (env.npm_config_prefix) {
 		roots.push(path.join(env.npm_config_prefix, 'win32' === platform ? 'node_modules' : path.join('lib', 'node_modules')));
 	}
@@ -461,6 +405,12 @@ export function globalNodeModules({ env, platform, execPath }: Pick<Context, 'en
 		roots.push('/usr/local/lib/node_modules', '/opt/homebrew/lib/node_modules');
 	}
 	return roots;
+}
+
+/** The node_modules of mise's `npm:typescript`, in the directory mise links to its newest installed version. */
+function miseTypescript(env: NodeJS.ProcessEnv): string {
+	const dataDir = env.MISE_DATA_DIR || path.join(env.XDG_DATA_HOME || path.join(env.HOME || os.homedir(), '.local', 'share'), 'mise');
+	return path.join(dataDir, 'installs', 'npm-typescript', 'latest', 'node_modules');
 }
 
 /* ---------- helpers ---------- */
@@ -513,6 +463,10 @@ function majorOf(version: string): number {
 	return Number.parseInt(version, 10);
 }
 
+function isSupported(version: string): boolean {
+	return compareVersions(version, MINIMUM_VERSION) >= 0;
+}
+
 function compareVersions(a: string, b: string): number {
 	const pa = a.split(/[.-]/).map(part => Number.parseInt(part, 10));
 	const pb = b.split(/[.-]/).map(part => Number.parseInt(part, 10));
@@ -543,25 +497,6 @@ function* ancestors(start: string, rootDir: string): Generator<string> {
 		}
 		dir = parent;
 	}
-}
-
-function findUp(start: string, probe: (dir: string) => string | null): string | null {
-	let dir = start;
-	while (true) {
-		const hit = probe(dir);
-		if (null !== hit) {
-			return hit;
-		}
-		const parent = path.dirname(dir);
-		if (parent === dir) {
-			return null;
-		}
-		dir = parent;
-	}
-}
-
-function existingPath(filePath: string): string | null {
-	return fs.existsSync(filePath) ? filePath : null;
 }
 
 function isExecutable(filePath: string): boolean {

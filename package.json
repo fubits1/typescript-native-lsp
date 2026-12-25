@@ -1,8 +1,8 @@
 {
   "name": "typescript-native-lsp",
-  "version": "2.3.0",
+  "version": "2.3.0-fubits.1",
   "private": true,
-  "description": "Claude Code plugin: TypeScript 7 native language server with TypeScript 6 fallback",
+  "description": "Claude Code plugin: native TypeScript language server for every project",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -10,7 +10,7 @@
   },
   "scripts": {
     "test": "node --test --test-timeout=180000 \"test/*.test.mts\"",
-    "fixtures": "npm install --prefix test/fixtures/ts7 && npm install --prefix test/fixtures/ts6 && npm install --prefix test/fixtures/tsrs && npm install --prefix test/fixtures/aliased",
+    "fixtures": "pnpm --dir test/fixtures/ts7 install --ignore-workspace --ignore-scripts && pnpm --dir test/fixtures/aliased install --ignore-workspace --ignore-scripts",
     "typecheck": "tsc -p tsconfig.json",
     "version": "node tools/release-version.mts && git add .claude-plugin/plugin.json CHANGELOG.md"
   },

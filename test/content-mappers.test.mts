@@ -1,7 +1,8 @@
 /**
  * The content_mappers option (TYPESCRIPT_NATIVE_LSP_CONTENT_MAPPERS): the native
  * server is told in `initialize`, as a boolean and on every start, that it may
- * run the content mappers a tsconfig.json declares; with the option off the
+ * run the content mappers a tsconfig.json declares, provided the user trusts the
+ * session's folder in Claude Code; with the option off or without that trust the
  * client's initializationOptions reach it unchanged.
  */
 import { after, test } from 'node:test';
@@ -11,7 +12,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startSession, uriOf, type Session } from './helpers/lsp-session.mts';
-import { engineEnv, fakeServerProject, fixtureVersion, isAtLeast, missingFixture } from './helpers/project.mts';
+import { engineEnv, fakeServerProject, fixtureVersion, isAtLeast, missingFixture, trusting } from './helpers/project.mts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const OFF = { TYPESCRIPT_NATIVE_LSP_CONTENT_MAPPERS: 'false' };
@@ -29,9 +30,9 @@ async function serverOptions(session: Session, file: string): Promise<Record<str
 	return { ...options };
 }
 
-test('by default the native server gets runExternalCode: true next to the plugin\'s own options, also after idle shutdown', async () => {
+test('in a trusted folder the native server gets runExternalCode: true next to the plugin\'s own options, also after idle shutdown', async () => {
 	const { root, file, env } = fakeServerProject('fake-server.mjs');
-	const session = startSession(root, { env: { ...env, TYPESCRIPT_NATIVE_LSP_IDLE_SECONDS: '1', TYPESCRIPT_NATIVE_LSP_DEBUG: '1' } });
+	const session = startSession(root, { env: { ...env, ...trusting(root), TYPESCRIPT_NATIVE_LSP_IDLE_SECONDS: '1', TYPESCRIPT_NATIVE_LSP_DEBUG: '1' } });
 	try {
 		await session.initialize();
 		session.openFile(file);
@@ -46,18 +47,24 @@ test('by default the native server gets runExternalCode: true next to the plugin
 	}
 });
 
-test('with the option off, initializationOptions reach the server unchanged', async () => {
-	const { root, file, env } = fakeServerProject('fake-server.mjs');
-	const session = startSession(root, { env: { ...env, ...OFF } });
-	try {
-		await session.initialize();
-		session.openFile(file);
-		assert.equal('runExternalCode' in (await serverOptions(session, file)), false);
-		assert.doesNotMatch(session.stderr, /content mappers on/);
-	} finally {
-		await session.close();
-	}
-});
+for (const [name, trusted, off] of [
+	['with the option off', true, true],
+	['in a folder without a trust answer', false, false],
+] satisfies Array<[string, boolean, boolean]>) {
+	test(`${name}, initializationOptions reach the server unchanged`, async () => {
+		const { root, file, env } = fakeServerProject('fake-server.mjs');
+		const session = startSession(root, { env: { ...env, ...(trusted ? trusting(root) : trusting()), ...(off ? OFF : {}) } });
+		try {
+			await session.initialize();
+			session.openFile(file);
+			assert.equal('runExternalCode' in (await serverOptions(session, file)), false);
+			assert.doesNotMatch(session.stderr, /content mappers on/);
+			assert.equal(/content mappers stay off: .* is not trusted/.test(session.stderr), false === trusted, session.stderr);
+		} finally {
+			await session.close();
+		}
+	});
+}
 
 /**
  * A project whose tsconfig.json maps `.greeting` files with test/helpers/content-mapper.mjs,
@@ -88,10 +95,14 @@ function mapperProject(engine: string): { project: string; file: string } {
 for (const engine of ['ts7', 'tsrs']) {
 	const skip = missingFixture(engine) || (false === isAtLeast(fixtureVersion(engine), 7, 1) && `content mappers need TypeScript 7.1; the ${engine} fixture has ${fixtureVersion(engine)}`);
 
-	test(`${engine}: the server runs the project's content mappers unless the option is off`, { skip }, async () => {
+	test(`${engine}: the server runs a trusted project's content mappers unless the option is off`, { skip }, async () => {
 		const { project, file } = mapperProject(engine);
-		for (const on of [false, true]) {
-			const session = startSession(project, { env: { ...engineEnv(engine), ...(on ? {} : OFF) } });
+		for (const { env, on } of [
+			{ env: { ...trusting(project), ...OFF }, on: false },
+			{ env: {}, on: false },
+			{ env: trusting(project), on: true },
+		]) {
+			const session = startSession(project, { env: { ...engineEnv(engine), ...env } });
 			try {
 				await session.initialize();
 				session.openFile(file);

@@ -28,7 +28,7 @@ function isLocation(value: unknown): value is Location | LocationLink {
 	return 'object' === typeof value && null !== value && ('uri' in value || 'targetUri' in value);
 }
 
-for (const engine of ['ts7', 'ts6', 'tsrs']) {
+for (const engine of ['ts7', 'tsrs']) {
 	const skip = missingFixture(engine);
 
 	test(`${engine}: find-references right after opening a file finds the references in every file`, { skip }, async () => {

@@ -7,11 +7,12 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import type { InitializeResult } from 'vscode-languageserver-protocol';
 import { startSession, hoverText } from './helpers/lsp-session.mts';
-import { engineEnv, fixtureVersion, isAtLeast } from './helpers/project.mts';
-
+import { engineEnv, fixtureVersion, isAtLeast, trusting } from './helpers/project.mts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const launcher = path.join(here, '..', 'scripts', 'launch.mjs');
+/** The fixtures lie in this repository, so its answer is the one that counts for them. */
+const trusted = trusting(path.join(here, '..'));
 const fixtures = path.join(here, 'fixtures');
 const lspConfig: { command: string; args: string[]; extensionToLanguage: Record<string, string>; env?: Record<string, string> } = JSON.parse(fs.readFileSync(path.join(here, '..', '.lsp.json'), 'utf8')).typescript;
 const manifest: { userConfig?: Record<string, { default?: unknown }> } = JSON.parse(fs.readFileSync(path.join(here, '..', '.claude-plugin', 'plugin.json'), 'utf8'));
@@ -32,7 +33,7 @@ function envFor(projectDir: string): NodeJS.ProcessEnv {
 		}
 	}
 	env.TYPESCRIPT_NATIVE_LSP_GLOBAL_ROOTS = '';
-	return env;
+	return { ...env, ...trusted };
 }
 
 async function initialize(projectDir: string, env: NodeJS.ProcessEnv = {}): Promise<{ result: InitializeResult; stderr: string }> {
@@ -47,7 +48,7 @@ async function initialize(projectDir: string, env: NodeJS.ProcessEnv = {}): Prom
 	}
 }
 
-test('--resolve prints the plan as JSON', { skip: false === installed('ts7') && 'run npm run fixtures' }, () => {
+test('--resolve prints the plan as JSON', { skip: false === installed('ts7') && 'run pnpm fixtures' }, () => {
 	const result = spawnSync(process.execPath, [launcher, '--resolve'], { cwd: fixture('ts7'), env: envFor(fixture('ts7')), encoding: 'utf8' });
 	assert.equal(result.status, 0, result.stderr);
 	const plan = JSON.parse(result.stdout);
@@ -72,28 +73,13 @@ function resolveWithGlobalRoots(projectDir: string, roots: string[]): { reason: 
 	return JSON.parse(result.stdout);
 }
 
-test('TYPESCRIPT_NATIVE_LSP_GLOBAL_ROOTS finds a typescript-language-server installed in a directory of its own', { skip: false === installed('ts6') && 'run npm run fixtures' }, () => {
-	const project = fs.mkdtempSync(path.join(os.tmpdir(), 'typescript-native-lsp-ts6-'));
-	fs.writeFileSync(path.join(project, 'package-lock.json'), '{}');
-	fs.mkdirSync(path.join(project, 'node_modules'));
-	fs.symlinkSync(path.join(fixture('ts6'), 'node_modules', 'typescript'), path.join(project, 'node_modules', 'typescript'), 'junction');
-	const roots = [path.join(os.tmpdir(), 'typescript-native-lsp-missing-root'), packageDirectory('typescript-language-server', { 'typescript-language-server/lib/cli.mjs': '' })];
-	try {
-		const plan = resolveWithGlobalRoots(project, roots);
-		assert.ok(plan.reason.includes(`global typescript-language-server at ${path.join(roots[1] ?? '', 'typescript-language-server', 'lib', 'cli.mjs')}`), plan.reason);
-	} finally {
-		fs.rmSync(project, { recursive: true, force: true });
-		fs.rmSync(path.dirname(path.dirname(roots[1] ?? '')), { recursive: true, force: true });
-	}
-});
-
 test('TYPESCRIPT_NATIVE_LSP_GLOBAL_ROOTS finds a TypeScript 7 installed in a directory of its own', () => {
 	const project = fs.mkdtempSync(path.join(os.tmpdir(), 'typescript-native-lsp-none-'));
 	fs.writeFileSync(path.join(project, 'package-lock.json'), '{}');
-	const roots = [path.join(os.tmpdir(), 'typescript-native-lsp-missing-root'), packageDirectory('typescript', { 'typescript/package.json': JSON.stringify({ name: 'typescript', version: '7.0.2' }), 'typescript/lib/tsc.js': '' })];
+	const roots = [path.join(os.tmpdir(), 'typescript-native-lsp-missing-root'), packageDirectory('typescript', { 'typescript/package.json': JSON.stringify({ name: 'typescript', version: '7.1.0' }), 'typescript/lib/tsc.js': '' })];
 	try {
 		const plan = resolveWithGlobalRoots(project, roots);
-		assert.ok(plan.reason.startsWith(`TypeScript 7.0.2 via a global install at ${path.join(roots[1] ?? '', 'typescript')}`), plan.reason);
+		assert.ok(plan.reason.startsWith(`TypeScript 7.1.0 via a global install at ${path.join(roots[1] ?? '', 'typescript')}`), plan.reason);
 	} finally {
 		fs.rmSync(project, { recursive: true, force: true });
 		fs.rmSync(path.dirname(path.dirname(roots[1] ?? '')), { recursive: true, force: true });
@@ -107,10 +93,10 @@ test('unresolvable project exits 1 with a message on stderr and nothing on stdou
 	fs.rmSync(empty, { recursive: true, force: true });
 	assert.equal(result.status, 1);
 	assert.equal(result.stdout, '');
-	assert.match(result.stderr, /\[typescript-native-lsp\] no TypeScript found/);
+	assert.match(result.stderr, /\[typescript-native-lsp\] no TypeScript 7\.1 or newer found/);
 });
 
-test('TypeScript 7 project completes the initialize handshake with the native server', { skip: false === installed('ts7') && 'run npm run fixtures' }, async () => {
+test('TypeScript 7 project completes the initialize handshake with the native server', { skip: false === installed('ts7') && 'run pnpm fixtures' }, async () => {
 	const { result, stderr } = await initialize(fixture('ts7'));
 	assert.match(result.serverInfo?.version ?? '', /^7\./);
 	assert.equal(result.capabilities.hoverProvider, true);
@@ -118,22 +104,16 @@ test('TypeScript 7 project completes the initialize handshake with the native se
 	assert.match(stderr, /TypeScript 7\.\S+ via node_modules\/typescript/);
 });
 
-test('aliased project completes the initialize handshake with the native server', { skip: false === installed('aliased') && 'run npm run fixtures' }, async () => {
+test('aliased project completes the initialize handshake with the native server', { skip: false === installed('aliased') && 'run pnpm fixtures' }, async () => {
 	const { result } = await initialize(fixture('aliased'));
 	assert.match(result.serverInfo?.version ?? '', /^7\./);
 });
 
-test('tsrs project completes the initialize handshake with tsrs', { skip: false === installed('tsrs') && 'run npm run fixtures' }, async () => {
+test('tsrs project completes the initialize handshake with tsrs', { skip: false === installed('tsrs') && 'run pnpm fixtures' }, async () => {
 	const { result, stderr } = await initialize(fixture('tsrs'), engineEnv('tsrs'));
 	assert.match(result.serverInfo?.version ?? '', /^7\./);
 	assert.equal(result.capabilities.hoverProvider, true);
 	assert.match(stderr, /tsrs \S+ via TYPESCRIPT_NATIVE_LSP_TSDK/);
-});
-
-test('TypeScript 6 project completes the initialize handshake with typescript-language-server', { skip: false === installed('ts6') && 'run npm run fixtures' }, async () => {
-	const { result, stderr } = await initialize(fixture('ts6'));
-	assert.equal(result.capabilities.hoverProvider, true);
-	assert.match(stderr, /TypeScript 6\.0\.3 .* typescript-language-server/);
 });
 
 test('.lsp.json points Claude Code at the launcher the tests exercise', () => {
@@ -145,9 +125,9 @@ test('.lsp.json points Claude Code at the launcher the tests exercise', () => {
 	assert.deepEqual(Object.keys(lspConfig.extensionToLanguage).sort(), documented.sort());
 });
 
-for (const name of ['ts7', 'ts6', 'tsrs']) {
-	/** The status is the server's own: typescript-language-server exits 0, TypeScript 7.0.2 exits 1 ("context canceled"). What matters is that the launcher ends with it. */
-	test(`${name}: shutdown and exit end the launcher with the server's status`, { skip: false === installed(name) && 'run npm run fixtures' }, async () => {
+for (const name of ['ts7', 'tsrs']) {
+	/** The status is the server's own: TypeScript 7.0.2 exits 1 ("context canceled"). What matters is that the launcher ends with it. */
+	test(`${name}: shutdown and exit end the launcher with the server's status`, { skip: false === installed(name) && 'run pnpm fixtures' }, async () => {
 		const session = startSession(fixture(name), { env: engineEnv(name) });
 		await session.initialize();
 		await session.request('shutdown');
@@ -157,7 +137,7 @@ for (const name of ['ts7', 'ts6', 'tsrs']) {
 		assert.ok(0 === code || 1 === code, `code ${code}`);
 	});
 
-	test(`${name}: a termination signal ends the launcher and its server`, { skip: (false === installed(name) && 'run npm run fixtures') || ('win32' === process.platform && 'POSIX signals') }, async () => {
+	test(`${name}: a termination signal ends the launcher and its server`, { skip: (false === installed(name) && 'run pnpm fixtures') || ('win32' === process.platform && 'POSIX signals') }, async () => {
 		const session = startSession(fixture(name), { env: engineEnv(name) });
 		await session.initialize();
 		session.child.kill('SIGTERM');
@@ -183,7 +163,6 @@ const watching = 'darwin' === process.platform || 'win32' === process.platform |
 
 for (const [name, env, expected] of [
 	['ts7', {}, ['content-mappers', ...watching, 'document-sync', 'diagnostics-bridge']],
-	['ts6', {}, ['document-sync']],
 	['ts7', { TYPESCRIPT_NATIVE_LSP_DIAGNOSTICS: '0' }, ['content-mappers', ...watching, 'document-sync']],
 	['ts7', { TYPESCRIPT_NATIVE_LSP_DIAGNOSTICS: 'false' }, ['content-mappers', ...watching, 'document-sync']],
 	['ts7', { TYPESCRIPT_NATIVE_LSP_DOCUMENT_SYNC: '0' }, ['content-mappers', ...watching, 'diagnostics-bridge']],
@@ -194,9 +173,8 @@ for (const [name, env, expected] of [
 	['ts7', { TYPESCRIPT_NATIVE_LSP_DOCUMENT_SYNC: 'nope' }, ['content-mappers', ...watching, 'document-sync', 'diagnostics-bridge']],
 	['ts7', { TYPESCRIPT_NATIVE_LSP_CONTENT_MAPPERS: 'false' }, [...watching, 'document-sync', 'diagnostics-bridge']],
 	['ts7', { TYPESCRIPT_NATIVE_LSP_CONTENT_MAPPERS: 'nope' }, [...watching, 'document-sync', 'diagnostics-bridge']],
-	['ts6', { TYPESCRIPT_NATIVE_LSP_DOCUMENT_SYNC: '0' }, []],
 ] satisfies Array<[string, NodeJS.ProcessEnv, string[]]>) {
-	test(`${name} with ${JSON.stringify(env)} runs the proxy features ${JSON.stringify(expected)}`, { skip: false === installed(name) && 'run npm run fixtures' }, () => {
+	test(`${name} with ${JSON.stringify(env)} runs the proxy features ${JSON.stringify(expected)}`, { skip: false === installed(name) && 'run pnpm fixtures' }, () => {
 		const result = spawnSync(process.execPath, [launcher, '--resolve'], { cwd: fixture(name), env: { ...envFor(fixture(name)), ...env }, encoding: 'utf8' });
 		assert.equal(result.status, 0, result.stderr);
 		const parsed: unknown = JSON.parse(result.stdout);
@@ -206,6 +184,13 @@ for (const [name, env, expected] of [
 	});
 }
 
+test('without a trust answer content mappers stay off, and the log says whose answer is missing', { skip: false === installed('ts7') && 'run pnpm fixtures' }, () => {
+	const result = spawnSync(process.execPath, [launcher, '--resolve'], { cwd: fixture('ts7'), env: { ...envFor(fixture('ts7')), ...trusting() }, encoding: 'utf8' });
+	assert.equal(result.status, 0, result.stderr);
+	assert.deepEqual(JSON.parse(result.stdout).proxyFeatures, [...watching, 'document-sync', 'diagnostics-bridge']);
+	assert.ok(result.stderr.includes(`content mappers stay off: ${fs.realpathSync(path.join(here, '..'))} is not trusted`), result.stderr);
+});
+
 for (const [value, expected] of [
 	[undefined, 600],
 	['0', 0],
@@ -214,7 +199,7 @@ for (const [value, expected] of [
 	['soon', 600],
 	['-5', 600],
 ] satisfies Array<[string | undefined, number]>) {
-	test(`TYPESCRIPT_NATIVE_LSP_IDLE_SECONDS=${String(value)} resolves to ${expected} seconds`, { skip: false === installed('ts7') && 'run npm run fixtures' }, () => {
+	test(`TYPESCRIPT_NATIVE_LSP_IDLE_SECONDS=${String(value)} resolves to ${expected} seconds`, { skip: false === installed('ts7') && 'run pnpm fixtures' }, () => {
 		const env = undefined === value ? {} : { TYPESCRIPT_NATIVE_LSP_IDLE_SECONDS: value };
 		const result = spawnSync(process.execPath, [launcher, '--resolve'], { cwd: fixture('ts7'), env: { ...envFor(fixture('ts7')), ...env }, encoding: 'utf8' });
 		assert.equal(result.status, 0, result.stderr);
@@ -241,7 +226,7 @@ test('the scripts load nothing but Node built-ins and each other at runtime, sin
 	assert.deepEqual(offenders, []);
 });
 
-test('every plugin option reaches the launcher through .lsp.json, with the same default on both sides', { skip: false === installed('ts7') && 'run npm run fixtures' }, () => {
+test('every plugin option reaches the launcher through .lsp.json, with the same default on both sides', { skip: false === installed('ts7') && 'run pnpm fixtures' }, () => {
 	const passed = new Map<string, string>();
 	for (const [variable, reference] of Object.entries(lspConfig.env ?? {})) {
 		const option = /^\$\{user_config\.(\w+)\}$/.exec(reference)?.[1];
@@ -262,7 +247,7 @@ test('every plugin option reaches the launcher through .lsp.json, with the same 
 	});
 });
 
-test('with idle shutdown and every feature off, the server runs directly and still answers', { skip: false === installed('ts7') && 'run npm run fixtures' }, async () => {
+test('with idle shutdown and every feature off, the server runs directly and still answers', { skip: false === installed('ts7') && 'run pnpm fixtures' }, async () => {
 	const file = path.join(fixture('ts7'), 'error.ts');
 	const session = startSession(fixture('ts7'), { env: { TYPESCRIPT_NATIVE_LSP_IDLE_SECONDS: '0', TYPESCRIPT_NATIVE_LSP_DOCUMENT_SYNC: 'false', TYPESCRIPT_NATIVE_LSP_DIAGNOSTICS: 'false', TYPESCRIPT_NATIVE_LSP_CONTENT_MAPPERS: 'false', TYPESCRIPT_NATIVE_LSP_FILE_WATCHING: 'false' } });
 	try {

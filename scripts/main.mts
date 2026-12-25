@@ -8,7 +8,8 @@
  * every server, and for the native server the diagnostics bridge and, where it
  * does not watch files itself, file watching. For the native
  * server it also allows the content mappers a tsconfig.json declares, which
- * takes a boolean in its initialize. When none of these is on, on POSIX it
+ * takes a boolean in its initialize, but only in a folder the user trusts in
+ * Claude Code (see trust.mts). When none of these is on, on POSIX it
  * replaces itself with the server (execve), so Claude Code talks to the server
  * directly; on Windows, or
  * where execve is unavailable, it stays as a thin parent that forwards signals
@@ -34,6 +35,7 @@ import { spawn } from 'node:child_process';
 import { resolveServer, ResolveError, type Plan } from './resolve.mts';
 import type { FeatureFactory } from './proxy.mts';
 import { exitStatus, terminate } from './server.mts';
+import { readTrust } from './trust.mts';
 
 type FeatureName = 'content-mappers' | 'file-watching' | 'document-sync' | 'diagnostics-bridge';
 
@@ -52,7 +54,12 @@ const idleSeconds = readIdleSeconds(process.env.TYPESCRIPT_NATIVE_LSP_IDLE_SECON
 const plan = resolvePlan();
 const features: FeatureName[] = [];
 if (plan.native && allowContentMappers) {
-	features.push('content-mappers');
+	const { trusted, reason } = readTrust({ projectDir });
+	if (trusted) {
+		features.push('content-mappers');
+	} else {
+		log(`content mappers stay off: ${reason}`);
+	}
 }
 // TypeScript's own server watches files itself on macOS and Windows, and nowhere else.
 if (plan.native && watchFiles && 'darwin' !== process.platform && 'win32' !== process.platform) {
@@ -106,7 +113,7 @@ function resolvePlan(): Plan {
 			throw error;
 		}
 		log(error.message);
-		log('set TYPESCRIPT_NATIVE_LSP_TSDK to a typescript package directory, install typescript in the project, or install typescript-language-server for TypeScript 6 and older');
+		log('install it with "mise install npm:typescript@latest", or set TYPESCRIPT_NATIVE_LSP_TSDK to a typescript package directory');
 		process.exit(1);
 	}
 }

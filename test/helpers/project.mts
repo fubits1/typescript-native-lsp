@@ -18,9 +18,9 @@ export function engineEnv(engine: string): NodeJS.ProcessEnv {
 	return 'tsrs' === engine ? { TYPESCRIPT_NATIVE_LSP_TSDK: 'node_modules/tsrs' } : {};
 }
 
-/** Whether `npm run fixtures` has installed the fixture's TypeScript; tests skip with the returned reason when it has not. */
+/** Whether `pnpm fixtures` has installed the fixture's TypeScript; tests skip with the returned reason when it has not. */
 export function missingFixture(engine: string): false | string {
-	return false === fs.existsSync(path.join(fixtures, engine, 'node_modules')) && 'run npm run fixtures';
+	return false === fs.existsSync(path.join(fixtures, engine, 'node_modules')) && 'run pnpm fixtures';
 }
 
 /** The version of TypeScript a fixture installed, or of the TypeScript its tsrs ports; empty when the fixture is not installed. */
@@ -52,6 +52,15 @@ export function tempProject(engine: string, files: Record<string, string>): stri
 	return root;
 }
 
+/** The environment in which Claude Code has saved a trust answer for exactly these directories. */
+export function trusting(...dirs: string[]): NodeJS.ProcessEnv {
+	const config = fs.mkdtempSync(path.join(os.tmpdir(), 'typescript-native-lsp-config-'));
+	tempDirs.push(config);
+	const projects = Object.fromEntries(dirs.map(dir => [fs.realpathSync(dir), { hasTrustDialogAccepted: true }]));
+	fs.writeFileSync(path.join(config, '.claude.json'), JSON.stringify({ projects }));
+	return { CLAUDE_CONFIG_DIR: config };
+}
+
 /** Writes a file under the project's src directory and returns its path. */
 export function writeSource(root: string, name: string, text: string): string {
 	const file = sourcePath(root, name);
@@ -74,19 +83,19 @@ export function sourcePath(root: string, name: string): string {
  * break it to make a restart fail. Pass `env` to the session; it keeps the
  * launcher from finding anything on PATH.
  */
-export function fakeServerProject(fake: string, { binary = false }: { binary?: boolean } = {}): { root: string; file: string; server: string; env: NodeJS.ProcessEnv } {
+export function fakeServerProject(fake: string, { binary = false, version = '7.1.0' }: { binary?: boolean; version?: string } = {}): { root: string; file: string; server: string; env: NodeJS.ProcessEnv } {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'typescript-native-lsp-fake-'));
 	tempDirs.push(root);
 	const pkg = path.join(root, 'node_modules', 'typescript');
 	fs.mkdirSync(path.join(pkg, 'lib'), { recursive: true });
-	fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: 'typescript', version: '7.0.2' }));
+	fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: 'typescript', version }));
 	const script = path.join(pkg, 'lib', 'tsc.js');
 	fs.copyFileSync(path.join(helpers, fake), script);
 	let server = script;
 	if (binary) {
 		const platformPackage = path.join(root, 'node_modules', '@typescript', `typescript-${process.platform}-${process.arch}`);
 		fs.mkdirSync(path.join(platformPackage, 'lib'), { recursive: true });
-		fs.writeFileSync(path.join(platformPackage, 'package.json'), JSON.stringify({ name: `@typescript/typescript-${process.platform}-${process.arch}`, version: '7.0.2' }));
+		fs.writeFileSync(path.join(platformPackage, 'package.json'), JSON.stringify({ name: `@typescript/typescript-${process.platform}-${process.arch}`, version }));
 		server = path.join(platformPackage, 'lib', 'tsc');
 		fs.writeFileSync(server, `#!${process.execPath}\nimport(${JSON.stringify(pathToFileURL(script).href)});\n`, { mode: 0o755 });
 	}

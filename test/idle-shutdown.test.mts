@@ -40,7 +40,7 @@ function countOf(text: string, session: Session): number {
 	return session.stderr.split(text).length - 1;
 }
 
-for (const engine of ['ts7', 'ts6', 'tsrs']) {
+for (const engine of ['ts7', 'tsrs']) {
 	const skip = missingFixture(engine);
 
 	test(`${engine}: an idle server is stopped while the launcher stays, answers the next request as a new server, and is stopped again`, { skip }, async () => {

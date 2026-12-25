@@ -7,8 +7,8 @@
  * dependency or a directory in the project, so the server starts mappers only
  * when the client sets `runExternalCode` in `initialize`. TypeScript's own VS
  * Code extension, which does not run in untrusted workspaces, sets it unless its
- * setting `js/ts.contentMappers.enabled` is off; this feature does the same in
- * every session, which runs the project's hooks and settings too. `tsc --lsp`
+ * setting `js/ts.contentMappers.enabled` is off; main.mts loads this feature only
+ * when the user trusts the session's folder in Claude Code. `tsc --lsp`
  * has no command-line flag for it, and the server reads a boolean, which a
  * plugin option substituted into initializationOptions is not, so the feature
  * sets it on the client's `initialize`. The server keeps the message it was

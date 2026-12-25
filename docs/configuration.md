@@ -9,10 +9,9 @@
 ## Requirements in detail
 
 - **Claude Code 2.1.288 or newer**, the first version that passes a plugin's options, with their defaults, to its language servers. Older versions do not start the server. Cloud sessions never start plugin language servers, so the plugin only works in local sessions.
-- **Node.js 22.18 or newer** on `PATH`. Claude Code spawns the launcher as `node`, and the plugin is written in TypeScript that Node runs directly by stripping the types, which Node does by default from 22.18 on. The fallback for TypeScript 6 and older runs typescript-language-server 6, which requires Node 22.22 or newer.
-- **For TypeScript 7 projects:** nothing else. The project's own `typescript` dependency provides the server.
-- **For TypeScript 6 and older:** typescript-language-server, either in the project (`npm install -D typescript-language-server`) or globally (`npm install -g typescript-language-server`). It locates TypeScript itself, as the project's `typescript` dependency, which must be 6 or older and a full install, not an API-only package. Do not install a global `typescript` for this: on a fresh machine that resolves to TypeScript 7, which has no tsserver and cannot serve TypeScript 6 projects.
-- **Projects without TypeScript:** a global TypeScript 7 or newer, from `npm install -g typescript` on any platform, or on macOS and Linux any `tsc` on `PATH` such as `brew install typescript`.
+- **Node.js 22.18 or newer** on `PATH`. Claude Code spawns the launcher as `node`, and the plugin is written in TypeScript that Node runs directly by stripping the types, which Node does by default from 22.18 on.
+- **For projects with their own native TypeScript:** nothing else, if the version is at least `MINIMUM_VERSION` in `scripts/resolve.mts`. The project's own `typescript` dependency provides the server.
+- **For every other project,** with an older TypeScript or none: native TypeScript from mise. `mise install npm:typescript@latest` installs it without changing which version is on `PATH`. A global install or a `tsc` on `PATH` works too.
 
 How the launcher finds each of these is described in [Choosing the server](how-it-works.md#choosing-the-server).
 
@@ -26,7 +25,7 @@ Plugin options apply to every project. Change them in `/config`, with `/plugin c
 | `document_sync` | on | Keeps the files Claude has open in line with disk (see [Document sync](how-it-works.md#document-sync)). |
 | `file_watching` | on | On Linux, has TypeScript 7.1 or newer notice files that changed on disk and that Claude has not opened (see [File watching on Linux](how-it-works.md#file-watching-on-linux)). No effect on macOS and Windows, where the server watches files itself. |
 | `diagnostics_bridge` | on | Reports type errors after edits on TypeScript 7 (see [Diagnostics bridge](how-it-works.md#diagnostics-bridge)). |
-| `content_mappers` | on | Lets TypeScript 7.1 and tsrs run the content mappers a project's `tsconfig.json` declares (see [Content mappers](#content-mappers)). |
+| `content_mappers` | on | Lets TypeScript 7.1 and tsrs run the content mappers a project's `tsconfig.json` declares, in folders you trust in Claude Code (see [Content mappers](#content-mappers)). |
 
 `document_sync`, `diagnostics_bridge` and `file_watching` are workarounds you should only need to turn off to rule them out while troubleshooting. The switches accept true/false, 1/0, yes/no and on/off. A value the launcher does not recognise leaves a workaround on, but turns content mappers off, since they run code.
 
@@ -59,6 +58,15 @@ The setting also accepts the directories tsrs's own editor setup names, `node_mo
 
 TypeScript 7.1 lets a project's `tsconfig.json` declare `contentMappers`: packages that turn other file types, such as CSS modules, into TypeScript, so the server can type them and navigate into them. A mapper runs whatever command its `package.json` names, and the package can be a dependency or a directory in the repository, so the server runs mappers only when the client allows it. Without that, files a mapper would handle fall back to whatever ambient declarations match them, such as a bundler's `*.module.css` index signature.
 
-The plugin allows it, as TypeScript's own VS Code extension does in every workspace you trust. That puts mappers on the same footing as a project's hooks and settings, which Claude Code also runs: after you trust the folder, without asking in a folder under one you already trust, and without asking at all in `claude -p` and SDK runs. Unlike hooks, mappers still run when hooks are turned off or project settings are not loaded, because the plugin cannot see those settings. Set the `content_mappers` option to off if you work in repositories you do not trust, or with Claude Code configured not to run their hooks.
+The plugin allows it only in a folder you trust in Claude Code. It reads the answer Claude Code saved when it asked whether you trust the folder, `projects["<folder>"].hasTrustDialogAccepted` in `.claude.json` (in `CLAUDE_CONFIG_DIR`, or else in your home directory):
 
-The launcher passes the permission as `runExternalCode` in the server's `initialize`, which is the only way to pass it: `tsc --lsp` has no command-line flag for it. It takes effect with TypeScript 7.1 and newer and with tsrs builds of TypeScript 7.1; earlier versions ignore it, and TypeScript 6 and older have no content mappers. Current TypeScript 7.1 builds load a mapper only from inside the session's directory, the one Claude Code started in, so in a monorepo a session started in a package directory does not run mappers installed at the repository root; start it at the root. Content mappers are new in TypeScript 7.1 and may still change before it is released.
+- **Inside a git repository** the answer for the repository's root folder counts. The answer is read once, for the folder the session starts in, and covers every file opened in that session. A session started in a repository inside a trusted folder needs that repository's own answer.
+- **In a git worktree** the answer of the main repository counts too, if that repository lists the worktree.
+- **Outside a repository** the answer for the session's own folder counts. A trusted parent folder is not enough.
+- **Without an answer,** or when the file cannot be read, mappers stay off, and the log says whose answer is missing. This includes `claude -p` and SDK runs, which start without asking.
+
+To give the answer, start `claude` in the folder once and accept the question. The rest of the language server works without it. The `content_mappers` option turns mappers off everywhere, whatever the answer.
+
+The answer covers mappers only: a project's own native TypeScript runs as the language server in every folder.
+
+The launcher passes the permission as `runExternalCode` in the server's `initialize`, which is the only way to pass it: `tsc --lsp` has no command-line flag for it. It takes effect with TypeScript 7.1 and newer and with tsrs builds of TypeScript 7.1; earlier versions ignore it. Current TypeScript 7.1 builds load a mapper only from inside the session's directory, the one Claude Code started in, so in a monorepo a session started in a package directory does not run mappers installed at the repository root; start it at the root. Content mappers are new in TypeScript 7.1 and may still change before it is released.

@@ -1,14 +1,14 @@
 {
   "name": "typescript-native-lsp",
-  "version": "2.3.0",
-  "description": "TypeScript/JavaScript language server for Claude Code that runs TypeScript 7's native LSP (tsc --lsp) and falls back to typescript-language-server for TypeScript 6 and older",
+  "version": "2.3.0-fubits.1",
+  "description": "TypeScript/JavaScript language server for Claude Code that runs native TypeScript (tsc --lsp): the project's own when it is new enough, otherwise the one installed with mise",
   "author": {
     "name": "rubberduck studio",
     "email": "jan@rubberduck.studio",
     "url": "https://github.com/rubberduck-studio"
   },
-  "homepage": "https://github.com/rubberduck-studio/typescript-native-lsp",
-  "repository": "https://github.com/rubberduck-studio/typescript-native-lsp",
+  "homepage": "https://github.com/fubits1/typescript-native-lsp",
+  "repository": "https://github.com/fubits1/typescript-native-lsp",
   "license": "MIT",
   "keywords": [
     "lsp",
@@ -48,7 +48,7 @@
     "content_mappers": {
       "type": "boolean",
       "title": "Run content mappers (TypeScript 7.1)",
-      "description": "Let TypeScript run the content mappers a project's tsconfig.json declares, such as one that types CSS modules. A mapper runs a command named by the project, as TypeScript's VS Code extension allows in trusted workspaces. Turn off for repositories you do not trust.",
+      "description": "Let TypeScript run the content mappers a project's tsconfig.json declares, such as one that types CSS modules. A mapper runs a command named by the project, so this applies only to folders you trust in Claude Code. Turn off to keep mappers from running anywhere.",
       "default": true
     }
   }

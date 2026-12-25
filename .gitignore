@@ -1,3 +1,4 @@
 node_modules/
 test/fixtures/*/package-lock.json
+test/fixtures/*/pnpm-lock.yaml
 .DS_Store

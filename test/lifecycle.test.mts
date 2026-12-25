@@ -236,18 +236,3 @@ test('a restart starts the server from where it is now, when it moved while stop
 		await session.close();
 	}
 });
-
-test('a project that switched to TypeScript 6 while the server was stopped ends the launcher, so Claude Code starts it again', { skip: false === fs.existsSync(path.join(import.meta.dirname, 'fixtures', 'ts6', 'node_modules')) && 'run npm run fixtures' }, async () => {
-	const { root, file, env } = fakeServerProject('fake-server.mjs');
-	const session = startSession(root, { env: { ...env, ...IDLE } });
-	await session.initialize();
-	session.openFile(file);
-	await fakeState(session, file);
-	await session.waitForLog('server stopped');
-	fs.rmSync(path.join(root, 'node_modules'), { recursive: true });
-	fs.symlinkSync(path.join(import.meta.dirname, 'fixtures', 'ts6', 'node_modules'), path.join(root, 'node_modules'), 'junction');
-	void hoverOf(session, file).catch(() => {});
-	const { code } = await session.exited();
-	assert.equal(code, 1);
-	assert.match(session.stderr, /now needs typescript-language-server/);
-});

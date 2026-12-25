@@ -15,7 +15,7 @@ import { fakeServerProject } from './helpers/project.mts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ts7 = path.join(here, 'fixtures', 'ts7');
-const skip = false === fs.existsSync(path.join(ts7, 'node_modules')) && 'run npm run fixtures';
+const skip = false === fs.existsSync(path.join(ts7, 'node_modules')) && 'run pnpm fixtures';
 
 /** A project whose "TypeScript 7" is the fake native server; FAKE_PULLS scripts the server's answers. */
 function fakeProject(pulls: string): { root: string; file: string; env: NodeJS.ProcessEnv } {

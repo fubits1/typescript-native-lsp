@@ -190,8 +190,8 @@ for (const engine of ['ts7', 'tsrs']) {
 }
 
 test('on a TypeScript older than 7.1 file watching stays off, with a line in the log saying so', { skip: unwatched }, async () => {
-	const { root, env } = fakeServerProject('fake-server.mjs');
-	const session = startSession(root, { env });
+	const { root, env } = fakeServerProject('fake-server.mjs', { version: '7.0.2' });
+	const session = startSession(root, { env: { ...env, TYPESCRIPT_NATIVE_LSP_TSDK: 'node_modules/typescript' } });
 	try {
 		await session.initialize();
 		assert.match(session.stderr, /file watching needs TypeScript 7\.1 or newer, not 7\.0\.2/);

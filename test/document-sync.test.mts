@@ -26,7 +26,7 @@ function settle(ms = 1000): Promise<void> {
 	return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-for (const engine of ['ts7', 'ts6']) {
+for (const engine of ['ts7']) {
 	const skip = missingFixture(engine);
 
 	test(`${engine}: a file rewritten on disk after the client opened it is answered from disk`, { skip }, async () => {
@@ -83,7 +83,7 @@ for (const engine of ['ts7', 'ts6']) {
 	});
 }
 
-for (const engine of ['ts7', 'ts6']) {
+for (const engine of ['ts7']) {
 	const skip = missingFixture(engine);
 
 	test(`${engine}: diagnostics after a shell rename report no conflict with the renamed-away file`, { skip }, async () => {
@@ -116,7 +116,7 @@ for (const engine of ['ts7', 'ts6']) {
 	});
 }
 
-for (const engine of ['ts7', 'ts6']) {
+for (const engine of ['ts7']) {
 	const skip = missingFixture(engine);
 
 	test(`${engine}: a file that returns to disk after it was deleted is served again without a client edit`, { skip }, async () => {
